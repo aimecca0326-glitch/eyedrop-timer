@@ -163,17 +163,95 @@ function beep(t, freq, dur, vol){
   o.connect(g); g.connect(ac.destination);
   o.start(t); o.stop(t + dur + 0.05);
 }
+/* 알람 소리를 진짜 오디오 파일(WAV)로 만들어 <audio> 로 재생한다.
+   이렇게 해야 안드로이드가 "음악 재생"으로 인정해서 오디오 우선권을 주고,
+   유튜브 같은 다른 앱 소리가 비켜준다. Web Audio 로만 내면 그냥 섞여버린다. */
+var alarmUrl = null, alarmEl = null, alarmTimeout = null;
+
+function buildAlarmWav(){
+  if(alarmUrl) return alarmUrl;
+  var sr = 22050;
+  var cycle = 1.25;                                  // 한 마디 길이(초)
+  var n = Math.round(sr * cycle);
+  var pcm = new Int16Array(n);
+
+  // 삐- 삐- 삐- 하고 세 번 울리고 잠깐 쉬는 한 마디를 만든다
+  var notes = [ {at:0.00, f:880}, {at:0.24, f:1245}, {at:0.48, f:880} ];
+  var dur = 0.19;
+  for(var k = 0; k < notes.length; k++){
+    var s0 = Math.round(notes[k].at * sr), len = Math.round(dur * sr);
+    for(var i = 0; i < len; i++){
+      var t = i / sr;
+      // 시작과 끝을 부드럽게 (딱딱거리는 잡음 방지)
+      var env = Math.min(1, t / 0.008, (dur - t) / 0.02);
+      if(env < 0) env = 0;
+      // 기본음 + 3배음 -> 얇고 날카로워서 다른 소리를 뚫고 들린다
+      var v = Math.sin(2*Math.PI*notes[k].f*t) * 0.72
+            + Math.sin(2*Math.PI*notes[k].f*3*t) * 0.20;
+      pcm[s0 + i] = Math.max(-32767, Math.min(32767, v * env * 32767));
+    }
+  }
+
+  // 낼 수 있는 최대 음량까지 끌어올린다 (다른 앱 소리에 묻히지 않게)
+  var peak = 0;
+  for(var q = 0; q < n; q++){ var av = Math.abs(pcm[q]); if(av > peak) peak = av; }
+  if(peak > 0){
+    var boost = 31500 / peak;
+    for(var w = 0; w < n; w++) pcm[w] = Math.max(-32767, Math.min(32767, pcm[w] * boost));
+  }
+
+  // WAV 헤더 붙이기
+  var bytes = new Uint8Array(44 + pcm.length * 2);
+  var dv = new DataView(bytes.buffer);
+  function str(off, s){ for(var i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); }
+  str(0, "RIFF");  dv.setUint32(4, 36 + pcm.length*2, true);  str(8, "WAVE");
+  str(12, "fmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true);
+  dv.setUint16(22, 1, true); dv.setUint32(24, sr, true);
+  dv.setUint32(28, sr*2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  str(36, "data"); dv.setUint32(40, pcm.length*2, true);
+  for(var j = 0; j < pcm.length; j++) dv.setInt16(44 + j*2, pcm[j], true);
+
+  alarmUrl = URL.createObjectURL(new Blob([bytes], { type:"audio/wav" }));
+  return alarmUrl;
+}
+
 function alarmSound(){
+  var played = false;
+  try{
+    if(!alarmEl){
+      alarmEl = new Audio(buildAlarmWav());
+      alarmEl.loop = true;
+      alarmEl.volume = 1.0;
+      alarmEl.preload = "auto";
+    }
+    alarmEl.currentTime = 0;
+    var p = alarmEl.play();
+    played = true;
+    if(p && p.catch) p.catch(function(){ played = false; beepFallback(); });
+  }catch(e){ played = false; }
+  if(!played) beepFallback();
+
+  clearTimeout(alarmTimeout);
+  alarmTimeout = setTimeout(stopAlarm, 60000);       // 1분 뒤에는 알아서 멈춘다
+  vibrate([500,200,500,200,500,200,800]);
+}
+
+function beepFallback(){                              // 파일 재생이 막히면 예전 방식으로
   try{
     var a = audio(); if(!a) return;
     var t = a.currentTime;
-    for(var i = 0; i < 8; i++){
-      beep(t + i*0.85,        880,  0.2, 0.6);
-      beep(t + i*0.85 + 0.24, 1180, 0.2, 0.6);
-      beep(t + i*0.85 + 0.48, 880,  0.2, 0.6);
+    for(var i = 0; i < 12; i++){
+      beep(t + i*0.85,        880,  0.2, 0.7);
+      beep(t + i*0.85 + 0.24, 1245, 0.2, 0.7);
+      beep(t + i*0.85 + 0.48, 880,  0.2, 0.7);
     }
   }catch(e){}
-  vibrate([500,200,500,200,500,200,800]);
+}
+
+function stopAlarm(){
+  clearTimeout(alarmTimeout);
+  try{ if(alarmEl){ alarmEl.pause(); alarmEl.currentTime = 0; } }catch(e){}
+  vibrate(0);
 }
 function vibrate(p){ try{ if(navigator.vibrate) navigator.vibrate(p); }catch(e){} }
 
@@ -245,6 +323,7 @@ function tellWorker(type, at){
 function start(){
   audio();
   askNotify();
+  stopAlarm();
   clearTimeout(fireTimer); clearInterval(tick);
   try{ speechSynthesis.cancel(); }catch(e){}
 
@@ -279,6 +358,7 @@ function fire(){
 
 function reset(){
   clearInterval(tick); clearTimeout(fireTimer);
+  stopAlarm();
   try{ speechSynthesis.cancel(); }catch(e){}
   state = IDLE; endAt = 0;
   clearRunning();
@@ -369,7 +449,11 @@ el.main.addEventListener("click", function(){
   if(state === RUN) reset();
   else start();
 });
-document.addEventListener("pointerdown", function(){ audio(); }, { passive:true });
+/* 알람이 울리는 중에 화면을 아무 데나 건드리면 소리가 멈춘다 */
+document.addEventListener("pointerdown", function(){
+  audio();
+  if(state === ALARM) stopAlarm();
+}, { passive:true });
 
 /* ================= 설정 시트 ================= */
 var sheet = $("sheet");

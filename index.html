@@ -26,11 +26,9 @@
   }
   header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 0}
   header h1{font-size:16px;margin:0;font-weight:600;color:var(--dim)}
+  .spacer{width:46px}
   .iconbtn{background:var(--panel);border:1px solid var(--line);color:var(--dim);
     width:46px;height:46px;border-radius:13px;font-size:21px;display:grid;place-items:center;cursor:pointer}
-  .iconbtn.on{color:#062018;background:var(--accent);border-color:var(--accent)}
-  .iconbtn.live{animation:pulse 1.5s ease-in-out infinite}
-  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(79,209,197,.5)}50%{box-shadow:0 0 0 10px rgba(79,209,197,0)}}
 
   main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px 18px;gap:22px;min-height:0}
 
@@ -40,7 +38,7 @@
   .dial .prog{fill:none;stroke:var(--accent);stroke-width:13;stroke-linecap:round;
     transition:stroke-dashoffset .3s linear,stroke .3s}
   .dial.ring .prog{animation:flash .8s ease-in-out infinite}
-  @keyframes flash{0%,100%{opacity:1}50%{opacity:.25}}
+  @keyframes flash{0%,100%{opacity:1}50%{opacity:.2}}
   .dial .center{position:absolute;inset:0;display:grid;place-items:center;text-align:center}
   .time{font-size:clamp(48px,17vw,74px);font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-2px;line-height:1}
   .sub{font-size:15px;color:var(--dim);margin-top:8px}
@@ -52,7 +50,7 @@
   button.big.warnbtn{background:var(--warn);border-color:var(--warn);color:#2b1d00}
 
   .hint{font-size:13px;color:var(--dim);text-align:center;padding:0 18px 16px;line-height:1.6;min-height:22px}
-  .hint b{color:var(--accent);font-weight:600}
+  .hint b{color:var(--warn);font-weight:600}
 
   .sheet{position:fixed;inset:0;background:rgba(3,7,16,.75);display:none;align-items:flex-end;z-index:50}
   .sheet.open{display:flex}
@@ -73,7 +71,7 @@
 <body>
 
 <header>
-  <button class="iconbtn" id="micBtn" title="음성 명령">🎙</button>
+  <div class="spacer"></div>
   <h1>안약 타이머</h1>
   <button class="iconbtn" id="setBtn" title="설정">⚙</button>
 </header>
@@ -108,7 +106,7 @@
     <div class="row">
       <input type="checkbox" id="wakeInput">
       <span>타이머 도는 동안 화면 켜두기
-        <div class="note">가장 확실하게 알람이 울립니다. 켜두기를 권합니다.</div>
+        <div class="note">이걸 켜두면 알람이 확실히 울립니다. 끄면 화면이 꺼진 뒤 알람을 놓칠 수 있습니다.</div>
       </span>
     </div>
 
@@ -142,11 +140,12 @@ var tick = null, fireTimer = null;
 
 function $(id){ return document.getElementById(id); }
 var el = { time:$("time"), sub:$("subLabel"), prog:$("prog"), dial:$("dial"),
-           main:$("mainBtn"), hint:$("hint"), mic:$("micBtn") };
+           main:$("mainBtn"), hint:$("hint") };
 var CIRC = 2 * Math.PI * 87;
 el.prog.setAttribute("stroke-dasharray", CIRC);
 
-/* ================= 소리 ================= */
+/* ================= 소리 =================
+   알람이 울릴 때만 소리를 낸다. 평소에는 아무 소리도 내지 않는다. */
 var ac = null;
 function audio(){
   try{
@@ -155,8 +154,6 @@ function audio(){
   }catch(e){}
   return ac;
 }
-function soundLocked(){ return !ac || ac.state !== "running"; }
-
 function beep(t, freq, dur, vol){
   var o = ac.createOscillator(), g = ac.createGain();
   o.type = "sine"; o.frequency.value = freq;
@@ -170,7 +167,7 @@ function alarmSound(){
   try{
     var a = audio(); if(!a) return;
     var t = a.currentTime;
-    for(var i = 0; i < 8; i++){                 // 약 7초간 울린다
+    for(var i = 0; i < 8; i++){
       beep(t + i*0.85,        880,  0.2, 0.6);
       beep(t + i*0.85 + 0.24, 1180, 0.2, 0.6);
       beep(t + i*0.85 + 0.48, 880,  0.2, 0.6);
@@ -179,27 +176,6 @@ function alarmSound(){
   vibrate([500,200,500,200,500,200,800]);
 }
 function vibrate(p){ try{ if(navigator.vibrate) navigator.vibrate(p); }catch(e){} }
-
-/*
-  백그라운드 유지용 무음 톤.
-  크롬은 "소리를 내고 있는 페이지"의 타이머는 늦추지 않는다.
-  들리지 않을 만큼 작은 소리를 계속 흘려서 타이머가 살아있게 만든다.
-*/
-var keepOsc = null, keepGain = null;
-function keepAliveOn(){
-  var a = audio(); if(!a || keepOsc) return;
-  try{
-    keepOsc = a.createOscillator(); keepGain = a.createGain();
-    keepOsc.type = "sine"; keepOsc.frequency.value = 40;
-    keepGain.gain.value = 0.0018;               // 사실상 무음
-    keepOsc.connect(keepGain); keepGain.connect(a.destination);
-    keepOsc.start();
-  }catch(e){ keepOsc = null; }
-}
-function keepAliveOff(){
-  try{ if(keepOsc){ keepOsc.stop(); keepOsc.disconnect(); keepGain.disconnect(); } }catch(e){}
-  keepOsc = null; keepGain = null;
-}
 
 /* ================= 음성 안내 ================= */
 var koVoice = null;
@@ -212,7 +188,6 @@ function pickVoice(){
   }catch(e){}
 }
 if("speechSynthesis" in window){ pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-
 function say(text){
   if(!cfg.voice || !("speechSynthesis" in window)) return;
   try{
@@ -220,12 +195,8 @@ function say(text){
     var u = new SpeechSynthesisUtterance(text);
     u.lang = "ko-KR"; u.rate = 0.95;
     if(koVoice) u.voice = koVoice;
-    micMute(true);
-    var done = function(){ micMute(false); };
-    u.onend = done; u.onerror = done;
     speechSynthesis.speak(u);
-    setTimeout(done, 6000);
-  }catch(e){ micMute(false); }
+  }catch(e){}
 }
 
 /* ================= 화면 켜두기 ================= */
@@ -254,16 +225,14 @@ function showNotify(){
       tag: "eyedrop", renotify: true, requireInteraction: true,
       vibrate: [500,200,500,200,500]
     };
-    if(navigator.serviceWorker && navigator.serviceWorker.ready){
-      navigator.serviceWorker.ready.then(function(reg){
-        reg.showNotification("안약 시간", opt);
-      }).catch(function(){ new Notification("안약 시간", opt); });
+    if(navigator.serviceWorker){
+      navigator.serviceWorker.ready.then(function(reg){ reg.showNotification("안약 시간", opt); })
+        .catch(function(){ new Notification("안약 시간", opt); });
     }else{
       new Notification("안약 시간", opt);
     }
   }catch(e){}
 }
-/* 서비스워커한테도 알람 시각을 알려둔다 (앱이 잠들었을 때의 두 번째 보험) */
 function tellWorker(type, at){
   try{
     if(navigator.serviceWorker && navigator.serviceWorker.controller){
@@ -281,8 +250,8 @@ function start(){
 
   state = RUN;
   endAt = Date.now() + totalMs();
+  saveRunning();
   wakeOn();
-  keepAliveOn();
   tellWorker("schedule", endAt);
   vibrate(50);
 
@@ -294,18 +263,13 @@ function start(){
   fireTimer = setTimeout(function(){ if(state === RUN) fire(); }, totalMs());
 
   render();
-  setTimeout(function(){
-    if(state === RUN && soundLocked()){
-      el.hint.innerHTML = '🔇 <b>화면을 한 번 눌러주세요</b> — 알람 소리가 켜집니다';
-    }
-  }, 900);
 }
 
 function fire(){
   clearInterval(tick); clearTimeout(fireTimer);
   state = ALARM;
+  clearRunning();
   wakeOff();
-  keepAliveOff();
   tellWorker("cancel", 0);
   alarmSound();
   showNotify();
@@ -317,12 +281,40 @@ function reset(){
   clearInterval(tick); clearTimeout(fireTimer);
   try{ speechSynthesis.cancel(); }catch(e){}
   state = IDLE; endAt = 0;
-  wakeOff(); keepAliveOff(); tellWorker("cancel", 0);
+  clearRunning();
+  wakeOff(); tellWorker("cancel", 0);
   vibrate(0);
   render();
 }
 
-/* 다른 앱 갔다 돌아왔을 때 시간이 이미 지났으면 바로 알람 */
+/* 앱이 강제로 닫혔다가 다시 열려도 타이머를 이어간다 */
+function saveRunning(){ try{ localStorage.setItem("eyedrop.endAt", String(endAt)); }catch(e){} }
+function clearRunning(){ try{ localStorage.removeItem("eyedrop.endAt"); }catch(e){} }
+function restoreRunning(){
+  var saved = 0;
+  try{ saved = parseInt(localStorage.getItem("eyedrop.endAt") || "0", 10); }catch(e){}
+  if(!saved) return false;
+  if(Date.now() >= saved){                 // 자리를 비운 사이에 시간이 다 됐다
+    clearRunning();
+    state = ALARM;
+    render();
+    el.hint.innerHTML = '⏰ <b>시간이 이미 지났습니다</b> — 자리를 비운 사이에 ' + cfg.min + '분이 지났어요';
+    return true;
+  }
+  endAt = saved;                           // 아직 도는 중이면 이어서 센다
+  state = RUN;
+  wakeOn();
+  tellWorker("schedule", endAt);
+  tick = setInterval(function(){
+    if(state !== RUN) return;
+    if(Date.now() >= endAt) fire();
+    else render();
+  }, 250);
+  fireTimer = setTimeout(function(){ if(state === RUN) fire(); }, endAt - Date.now());
+  render();
+  return true;
+}
+
 document.addEventListener("visibilitychange", function(){
   if(document.visibilityState !== "visible") return;
   if(state === RUN){
@@ -348,6 +340,7 @@ function render(){
     el.prog.style.stroke = "var(--panel2)";
     el.main.textContent = "시작";
     el.main.className = "big primary";
+    el.hint.innerHTML = "안약 넣고 <b>시작</b>을 누르세요";
     return;
   }
   if(state === ALARM){
@@ -366,6 +359,9 @@ function render(){
   el.prog.style.strokeDashoffset = CIRC * (1 - left / totalMs());
   el.main.textContent = "취소";
   el.main.className = "big";
+  el.hint.innerHTML = cfg.wake
+    ? "화면을 켜둔 채로 두세요 — 그래야 확실히 울립니다"
+    : "⚠️ <b>화면이 꺼지면 알람을 놓칠 수 있습니다</b>";
 }
 
 el.main.addEventListener("click", function(){
@@ -373,96 +369,6 @@ el.main.addEventListener("click", function(){
   if(state === RUN) reset();
   else start();
 });
-
-/* ================= 음성 명령 ================= */
-var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-var rec = null, micWanted = false, muted = false;
-function micMute(v){ muted = v; }
-
-function setupRec(){
-  rec = new SR();
-  rec.lang = "ko-KR";
-  rec.continuous = true;
-  rec.interimResults = false;
-  rec.maxAlternatives = 3;
-
-  rec.onresult = function(e){
-    if(muted) return;
-    for(var i = e.resultIndex; i < e.results.length; i++){
-      if(!e.results[i].isFinal) continue;
-      for(var k = 0; k < e.results[i].length; k++){
-        if(handleCommand(e.results[i][k].transcript)) return;
-      }
-    }
-  };
-  rec.onerror = function(e){
-    if(e.error === "not-allowed" || e.error === "service-not-allowed"){
-      micWanted = false;
-      updateMic("마이크가 막혀 있어요. 주소창 왼쪽 자물쇠 → 마이크 → 허용으로 바꿔주세요.");
-    }
-  };
-  rec.onend = function(){
-    if(micWanted){ try{ rec.start(); }catch(e){} }   // 조용하면 알아서 끊기니 다시 켠다
-    else updateMic();
-  };
-}
-
-function handleCommand(raw){
-  var t = (raw || "").replace(/\s+/g, "");
-  if(!t) return false;
-  if(t.indexOf("시작") >= 0 || t.indexOf("스타트") >= 0 || t.indexOf("넣었") >= 0){
-    heard(raw); start(); return true;
-  }
-  if(t.indexOf("취소") >= 0 || t.indexOf("그만") >= 0 || t.indexOf("초기화") >= 0){
-    heard(raw); reset(); return true;
-  }
-  return false;
-}
-function heard(raw){
-  el.hint.innerHTML = '들었어요 — <b>"' + String(raw).trim().replace(/[<>&]/g, "") + '"</b>';
-  vibrate(40);
-}
-
-function updateMic(msg){
-  el.mic.classList.toggle("on", micWanted);
-  el.mic.classList.toggle("live", micWanted);
-  if(msg){ el.hint.textContent = msg; return; }
-  el.hint.innerHTML = micWanted
-    ? '듣는 중 — <b>"시작"</b> 이라고 말하세요'
-    : '🎙 를 켜면 <b>"시작"</b> 이라고 말해서 켤 수 있어요';
-}
-
-function micOn(){
-  if(!rec) setupRec();
-  micWanted = true;
-  try{ rec.start(); }catch(e){}
-  try{ localStorage.setItem("eyedrop.mic", "1"); }catch(e){}
-  updateMic();
-}
-function micOff(){
-  micWanted = false;
-  try{ rec.stop(); }catch(e){}
-  try{ localStorage.setItem("eyedrop.mic", "0"); }catch(e){}
-  updateMic();
-}
-el.mic.addEventListener("click", function(){
-  if(!SR){ el.hint.textContent = "이 브라우저는 음성인식을 지원하지 않아요. 안드로이드 크롬에서 열어주세요."; return; }
-  audio();
-  if(micWanted) micOff(); else micOn();
-});
-
-/* 지난번에 켜뒀고 권한이 이미 있으면 앱 열자마자 듣기 시작 */
-function autoStartMic(){
-  if(!SR) return;
-  var wanted = false;
-  try{ wanted = localStorage.getItem("eyedrop.mic") === "1"; }catch(e){}
-  if(!wanted) return;
-  if(!navigator.permissions || !navigator.permissions.query){ micOn(); return; }
-  navigator.permissions.query({ name:"microphone" })
-    .then(function(p){ if(p.state === "granted") micOn(); })
-    .catch(function(){ micOn(); });
-}
-
 document.addEventListener("pointerdown", function(){ audio(); }, { passive:true });
 
 /* ================= 설정 시트 ================= */
@@ -479,15 +385,13 @@ function closeSheet(){
   cfg.voice = $("voiceInput").checked;
   saveCfg();
   sheet.classList.remove("open");
-  if(state === IDLE) render();
+  render();
 }
 $("closeSet").addEventListener("click", closeSheet);
 sheet.addEventListener("click", function(e){ if(e.target === sheet) closeSheet(); });
 
 /* ================= 시작 ================= */
-updateMic();
-render();
-autoStartMic();
+if(!restoreRunning()) render();
 if("serviceWorker" in navigator){
   window.addEventListener("load", function(){
     navigator.serviceWorker.register("sw.js").catch(function(){});

@@ -1,5 +1,5 @@
-/* 안약 타이머 - 오프라인 캐시 + 백그라운드 알람 보험 */
-const CACHE = "eyedrop-v3";
+/* 안약 타이머 - 오프라인 캐시 + 백그라운드 알림(가능한 범위에서) */
+const CACHE = "eyedrop-v4";
 const FILES = [
   "./",
   "./index.html",
@@ -21,30 +21,39 @@ self.addEventListener("activate", e => {
   );
 });
 
+/* 화면(HTML)은 항상 새 것을 먼저 받아온다 -> 앱을 고쳐 올리면 바로 반영된다.
+   인터넷이 없으면 캐시로 넘어간다. 아이콘 같은 건 캐시 우선. */
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
-  e.respondWith(
-    caches.match(e.request).then(hit => {
-      if (hit) {
-        fetch(e.request).then(res => {
-          if (res && res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
-        }).catch(() => {});
-        return hit;
-      }
-      return fetch(e.request).then(res => {
-        if (res && res.ok && new URL(e.request.url).origin === location.origin) {
+
+  const isPage = e.request.mode === "navigate" || e.request.destination === "document";
+  if (isPage) {
+    e.respondWith(
+      fetch(e.request)
+        .then(res => {
           const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, copy));
-        }
-        return res;
-      }).catch(() => caches.match("./index.html"));
-    })
+          caches.open(CACHE).then(c => c.put("./index.html", copy));
+          return res;
+        })
+        .catch(() => caches.match("./index.html"))
+    );
+    return;
+  }
+
+  e.respondWith(
+    caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
+      if (res && res.ok && new URL(e.request.url).origin === location.origin) {
+        const copy = res.clone();
+        caches.open(CACHE).then(c => c.put(e.request, copy));
+      }
+      return res;
+    }))
   );
 });
 
-/* ---- 백그라운드 알람 ----
-   앱 화면이 잠들어도 서비스워커가 대신 알림을 띄워보려는 두 번째 보험.
-   워커 자체가 잠들면 못 울릴 수 있어서, 화면 켜두기가 여전히 가장 확실하다. */
+/* ---- 백그라운드 알림 (되면 좋고, 보장은 안 되는 보험) ----
+   서비스워커는 할 일이 없으면 안드로이드가 재워버린다.
+   그러면 이 타이머도 같이 멈춘다. 그래서 화면 켜두기가 여전히 가장 확실하다. */
 let alarmTimer = null;
 let alarmAt = 0;
 let alarmMin = 5;
@@ -68,9 +77,9 @@ async function ring() {
   const at = alarmAt;
   alarmAt = 0;
 
-  // 앱 화면이 살아 있으면 앱이 직접 알람을 울리므로 워커는 빠진다
-  const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-  for (const c of clientList) {
+  // 앱 화면이 보이는 중이면 앱이 직접 울리므로 워커는 빠진다
+  const list = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const c of list) {
     if (c.visibilityState === "visible") return;
   }
 
